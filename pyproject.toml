@@ -4,9 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "motulator-gradnet"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
-    "motulator>=0.29.0,<0.30",
+    "motulator>=0.30.0,<0.31",
     "numpy",
     "matplotlib",
     "torch",
