@@ -99,8 +99,8 @@ def test_train_flux_map(
 def test_train_map_with_harmonics(is_flux_map: bool, tmp_path: Path) -> None:
     """
     A map with harmonics learns the flux linkage or the current and the torque,
-    including the harmonic torque component (3.1 Nm rms in the data; a wrong sign of
-    the component in the training would give an rms error of about 6 Nm).
+    including the harmonic torque component (3.1 Nm rms in the data). A wrong sign of
+    the component in the training would give an rms error of about 6 Nm.
     """
     k = 6
     i_s_dq, psi_s_dq, theta_m, tau_m = harmonic_dataset(tmp_path / "data.npz", k)
@@ -130,7 +130,7 @@ def test_get_training_data(tmp_path: Path) -> None:
     """The training data is every subsample-th point, the validation data the rest."""
     i_s_dq, psi_s_dq = linear_dataset(tmp_path / "data.npz")
     (psi_trn, i_trn), (psi_val, i_val) = get_training_data(
-        str(tmp_path / "data.npz"), BASE, subsample=3
+        str(tmp_path / "data.npz"), subsample=3
     )
     assert np.array_equal(psi_trn, psi_s_dq.flatten()[::3])
     assert np.array_equal(i_trn, i_s_dq.flatten()[::3])
@@ -143,7 +143,7 @@ def test_get_training_data_offset(tmp_path: Path) -> None:
     i_s_dq, _ = linear_dataset(tmp_path / "data.npz")
     path = tmp_path / "data.npz"
     i_trn = [
-        get_training_data(path, BASE, subsample=3, subsample_offset=offset)[0][1]
+        get_training_data(path, subsample=3, subsample_offset=offset)[0][1]
         for offset in range(3)
     ]
     assert np.array_equal(i_trn[1], i_s_dq.flatten()[1::3])
@@ -151,7 +151,7 @@ def test_get_training_data_offset(tmp_path: Path) -> None:
     assert np.unique(np.concatenate(i_trn)).size == i_s_dq.size
     for offset in (-1, 3):
         with pytest.raises(ValueError, match="subsample_offset"):
-            get_training_data(path, BASE, subsample=3, subsample_offset=offset)
+            get_training_data(path, subsample=3, subsample_offset=offset)
 
 
 def test_seed(tmp_path: Path) -> None:

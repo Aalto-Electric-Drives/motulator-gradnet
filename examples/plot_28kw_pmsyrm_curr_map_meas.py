@@ -9,8 +9,10 @@ The procedure is the same as in
 
 """
 
+# %%
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import motulator.drive.gradnet as gn
 import numpy as np
 from motulator.drive import utils
@@ -18,12 +20,9 @@ from motulator.drive import utils
 from motulator_gradnet import (
     Squareplus,
     get_training_data,
-    print_current_map_errors_meas,
+    print_current_map_errors,
     train_gradnet,
 )
-
-# %%
-# Compute base values based on the nominal values.
 
 nom = utils.NominalValues(U=283, I=78, f=383, P=25e3, tau=52)
 base = utils.BaseValues.from_nominal(nom, n_p=5)
@@ -53,7 +52,7 @@ if not trained_path.exists():
     )
 
 # %%
-# Create the GradNet model and its callable.
+# Load the GradNet model and create its callable.
 
 model = gn.load_gradnet(trained_path)
 current_map_fcn = gn.CurrentMap(model)
@@ -61,7 +60,7 @@ current_map_fcn = gn.CurrentMap(model)
 # %%
 # Load the dataset for comparison and split it into training and validation sets.
 
-train_data, val_data = get_training_data(dataset_path, subsample=subsample, base=base)
+trn_data, val_data = get_training_data(dataset_path, subsample)
 
 # %%
 # Plot the current map.
@@ -83,7 +82,7 @@ utils.plot_map(
     base,
     lims={"x": (-0.2, 1.1), "y": (-1.2, 1.2), "z": (-2, 4)},
     ticks={"x": [0, 0.5, 1], "y": [-1, 0, 1], "z": [-2, 0, 2, 4]},
-    raw_data=[val_data, train_data],
+    raw_data=[val_data, trn_data],
     current_loci=current_loci,
     axlim_clip=False,
 )
@@ -94,12 +93,13 @@ utils.plot_map(
     base,
     lims={"x": (-0.2, 1.1), "y": (-1.2, 1.2), "z": (-4, 4)},
     ticks={"x": [0, 0.5, 1], "y": [-1, 0, 1], "z": [-4, -2, 0, 2, 4]},
-    raw_data=[val_data, train_data],
+    raw_data=[val_data, trn_data],
     current_loci=current_loci,
     axlim_clip=False,
 )
+plt.show()
 
 # %%
-# Print statistical error metrics.
+# Print the errors in the validation data.
 
-print_current_map_errors_meas(current_map_fcn, val_data, base=base)
+print_current_map_errors(current_map_fcn, val_data, base)

@@ -2,15 +2,17 @@
 28-kW PM-SyRM, train flux map, measured data
 ============================================
 
-This example trains a GradNet flux-linkage map for a 10-pole 28-kW PM synchronous
+This example trains a GradNet flux linkage map for a 10-pole 28-kW PM synchronous
 reluctance machine (Brusa HSM1-10.18.04) from a measured dataset.
 The procedure is the same as in
 :doc:`/examples/plot_6kw_pmsyrm_flux_map_meas`.
 
 """
 
+# %%
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import motulator.drive.gradnet as gn
 import numpy as np
 from motulator.drive import utils
@@ -18,12 +20,9 @@ from motulator.drive import utils
 from motulator_gradnet import (
     PNormGradient,
     get_training_data,
-    print_flux_map_errors_meas,
+    print_flux_map_errors,
     train_gradnet,
 )
-
-# %%
-# Compute base values based on the nominal values.
 
 nom = utils.NominalValues(U=283, I=78, f=383, P=25e3, tau=52)
 base = utils.BaseValues.from_nominal(nom, n_p=5)
@@ -54,7 +53,7 @@ if not trained_path.exists():
     )
 
 # %%
-# Create the GradNet model and its callable.
+# Load the GradNet model and create its callable.
 
 model = gn.load_gradnet(trained_path)
 flux_map_fcn = gn.FluxMap(model)
@@ -62,7 +61,7 @@ flux_map_fcn = gn.FluxMap(model)
 # %%
 # Load the dataset for comparison and split it into training and validation sets.
 
-train_data, val_data = get_training_data(dataset_path, base=base, subsample=subsample)
+trn_data, val_data = get_training_data(dataset_path, subsample)
 
 # %%
 # Plot the flux map.
@@ -84,7 +83,7 @@ utils.plot_map(
     base,
     lims={"x": (-1.5, 1.5), "y": (-1.5, 1.5), "z": (-0.2, 1.1)},
     ticks={"x": [-1, 0, 1], "y": [-1, 0, 1], "z": [0, 0.5, 1]},
-    raw_data=[val_data, train_data],
+    raw_data=[val_data, trn_data],
     current_loci=current_loci,
     axlim_clip=False,
 )
@@ -95,12 +94,13 @@ utils.plot_map(
     base,
     lims={"x": (-1.5, 1.5), "y": (-1.5, 1.5), "z": (-1.1, 1.1)},
     ticks={"x": [-1, 0, 1], "y": [-1, 0, 1], "z": [-1, 0, 1]},
-    raw_data=[val_data, train_data],
+    raw_data=[val_data, trn_data],
     current_loci=current_loci,
     axlim_clip=False,
 )
+plt.show()
 
 # %%
-# Print error metrics.
+# Print the errors in the validation data.
 
-print_flux_map_errors_meas(flux_map_fcn, val_data, base=base)
+print_flux_map_errors(flux_map_fcn, val_data, base)

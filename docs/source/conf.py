@@ -27,8 +27,6 @@ release = package_version("motulator-gradnet")
 
 # -- General configuration -------------------------------------------------------------
 
-autodoc_mock_imports = ["numpy", "matplotlib", "torch", "tqdm", "cycler"]
-
 extensions = [
     "sphinx.ext.intersphinx",
     "sphinx.ext.napoleon",
@@ -56,54 +54,12 @@ myst_enable_extensions = [
     "substitution",  # For substitutions
 ]
 
-# MathJax macros, the same as in motulator for the common symbols
-mathjax3_config = {
-    "loader": {"load": ["[tex]/upgreek"]},
-    "tex": {
-        "packages": {"[+]": ["upgreek"]},
-        "macros": {
-            # Operators and functions
-            "jj": "\\mathrm{j}",
-            "e": "\\mathrm{e}",
-            "D": "\\mathrm{d}",
-            "T": "\\intercal",
-            # Space vectors
-            "us": "\\mathbf{u}_\\mathrm{s}",
-            "uss": "\\mathbf{u}_\\mathrm{s}^\\mathrm{s}",
-            "usref": "\\mathbf{u}_\\mathrm{s}^\\mathrm{ref}",
-            "is": "\\mathbf{i}_\\mathrm{s}",
-            "iss": "\\mathbf{i}_\\mathrm{s}^\\mathrm{s}",
-            "psis": "\\boldsymbol{\\uppsi}_\\mathrm{s}",
-            "psiss": "\\boldsymbol{\\uppsi}_\\mathrm{s}^\\mathrm{s}",
-            # Resistances and inductances
-            "Rs": "R_\\mathrm{s}",
-            "Lls": "L_\\mathrm{ls}",
-            # Angular frequencies and mechanical quantities
-            "omegam": "\\omega_\\mathrm{m}",
-            "omegaM": "\\omega_\\mathrm{M}",
-            "thetam": "\\vartheta_\\mathrm{m}",
-            "tauM": "\\tau_\\mathrm{M}",
-            "np": "n_\\mathrm{p}",
-            # Other common symbols
-            "Ts": "T_\\mathrm{s}",
-            "udc": "u_\\mathrm{dc}",
-            "thetac": "\\vartheta_\\mathrm{c}",
-            "omegac": "\\omega_\\mathrm{c}",
-            # PI controller gains and bandwidths
-            "kt": "k_\\mathrm{t}",
-            "kp": "k_\\mathrm{p}",
-            "ki": "k_\\mathrm{i}",
-            "alphac": "\\alpha_\\mathrm{c}",
-            "alphai": "\\alpha_\\mathrm{i}",
-        },
-    },
-}
-
 source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 
 # Links to the documentation of motulator, e.g., {class}`motulator.drive.model.SynchronousMachine`
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
+    "matplotlib": ("https://matplotlib.org/stable", None),
     "motulator": ("https://aalto-electric-drives.github.io/motulator/", None),
 }
 
@@ -124,24 +80,10 @@ autoapi_keep_files = True
 autoapi_add_toctree_entry = False
 autoapi_member_order = "alphabetical"
 
-from sphinx_gallery.sorting import NumberOfCodeLinesSortKey
-
-
-class ExampleSortKey:
-    """Sort examples by the number of code lines, the training scripts last."""
-
-    def __init__(self, src_dir):
-        self.n_lines = NumberOfCodeLinesSortKey(src_dir)
-
-    def __call__(self, filename):
-        name = os.path.basename(filename)
-        return (name.startswith("train_"), self.n_lines(filename))
-
-
 sphinx_gallery_conf = {
     "examples_dirs": ["../../examples"],
     "gallery_dirs": ["examples"],
-    "within_subsection_order": ExampleSortKey,
+    "within_subsection_order": "FileNameSortKey",
 }
 
 exclude_patterns = ["_build", "build", "Thumbs.db", ".DS_Store"]
@@ -154,5 +96,3 @@ html_theme_options = {
     "use_repository_button": True,
     "navigation_with_keys": False,
 }
-html_static_path = ["_static"]
-html_css_files = ["css/custom.css"]

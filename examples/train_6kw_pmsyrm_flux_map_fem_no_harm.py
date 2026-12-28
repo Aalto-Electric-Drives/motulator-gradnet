@@ -2,11 +2,14 @@
 5.6-kW PM-SyRM, train flux map, FEM data, no spatial harmonics
 ==============================================================
 
-This example trains a GradNet flux-linkage map for a four-pole 5.6-kW PM synchronous
-reluctance machine (Baldor ECS101M0H7EF4) from a FEM dataset without spatial harmonics.
+This example trains a GradNet flux linkage map without spatial harmonics for a four-pole
+5.6-kW PM synchronous reluctance machine (Baldor ECS101M0H7EF4) from a FEM dataset. The
+data points at all the rotor angles are used, so the map approximates the average over
+the rotor angle.
 
 """
 
+# %%
 from pathlib import Path
 
 import motulator.drive.gradnet as gn
@@ -15,12 +18,9 @@ from motulator.drive import utils
 from motulator_gradnet import (
     PNormGradient,
     get_training_data,
-    print_flux_map_errors_meas,
+    print_flux_map_errors,
     train_gradnet,
 )
-
-# %%
-# Compute base values based on the nominal values.
 
 nom = utils.NominalValues(U=460, I=8.8, f=60, P=5.6e3, tau=29.7)
 base = utils.BaseValues.from_nominal(nom, n_p=2)
@@ -56,19 +56,17 @@ if not trained_path.exists():
     )
 
 # %%
-# Create the GradNet model and its callable.
+# Load the GradNet model and create its callable.
 
 model = gn.load_gradnet(trained_path)
 flux_map_fcn = gn.FluxMap(model)
 
-
 # %%
 # Load the validation data, i.e., the complement of the training data.
 
-_, val_data = get_training_data(dataset_path, base=base, subsample=subsample)
-
+_, val_data = get_training_data(dataset_path, subsample)
 
 # %%
-# Print statistical error metrics.
+# Print the errors in the validation data.
 
-print_flux_map_errors_meas(flux_map_fcn, val_data, base=base)
+print_flux_map_errors(flux_map_fcn, val_data, base)

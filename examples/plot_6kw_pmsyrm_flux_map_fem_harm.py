@@ -2,29 +2,27 @@
 5.6-kW PM-SyRM, train flux map, FEM data with spatial harmonics
 ===============================================================
 
-This example trains a GradNet flux-linkage map for a four-pole 5.6-kW PM synchronous
+This example trains a GradNet flux linkage map for a four-pole 5.6-kW PM synchronous
 reluctance machine (Baldor ECS101M0H7EF4) from a FEM dataset with spatial harmonics.
 
 """
 
+# %%
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import motulator.drive.gradnet as gn
 import numpy as np
 from motulator.drive import utils
 
 from motulator_gradnet import (
-    PlotOptions,
     PNormGradient,
     get_training_data,
     plot_output_vs_angle,
-    plot_surface_vs_current_and_angle,
-    print_flux_map_errors_fem,
+    plot_surface_vs_angle,
+    print_flux_map_errors,
     train_gradnet,
 )
-
-# %%
-# Compute base values based on the nominal values.
 
 nom = utils.NominalValues(U=460, I=8.8, f=60, P=5.6e3, tau=29.7)
 base = utils.BaseValues.from_nominal(nom, n_p=2)
@@ -33,9 +31,6 @@ base = utils.BaseValues.from_nominal(nom, n_p=2)
 # Set up the paths and parameters.
 
 p = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
-
-# %%
-# Flux map with spatial harmonics, trained on FEM data.
 
 dataset_path = p / "datasets/baldor_fem.npz"
 trained_path = p / "trained_models/baldor_fem_flux_map_harm_pnorm_d48_sub10.npz"
@@ -58,12 +53,12 @@ if not trained_path.exists():
         subsample=subsample,
         activation=activation,
     )
-# %%
-# Load the dataset for visualization comparison.
 
-# Get the training and validation data (complement) from the helper function
+# %%
+# Load the dataset for comparison and split it into training and validation sets.
+
 trn_data, val_data = get_training_data(
-    dataset_path, base=base, subsample=subsample, other_keys=["theta_m", "tau_m"]
+    dataset_path, subsample, other_keys=("theta_m", "tau_m")
 )
 
 # %%
@@ -73,7 +68,7 @@ model = gn.load_gradnet(trained_path)
 harm_map = gn.FluxMapWithHarmonics(model, k=k)
 
 # %%
-# Evaluate the model at single point.
+# Evaluate the model at a single point.
 
 i_s_dq_mtpa = -9 + 9j  # Approximately the rated MTPA current
 theta_m = np.deg2rad(30)
@@ -84,49 +79,39 @@ print(f"Flux linkage: {psi_s_dq:.2f} Vs")
 print(f"Torque per pole pair: {tau_m:.2f} Nm")
 
 # %%
-# Plot torque surface.
+# Plot the torque as a function of the q-axis current and the rotor angle at a constant
+# d-axis current. The wireframe is at the grid points of the dataset.
 
-# Define ranges for visualization
-i_q_range = np.linspace(0, 2 * base.i, 50)
-theta_m_range = np.linspace(0, 2 * np.pi / k, 50)
-
-# Plot torque as a function of i_q and theta_m at fixed i_d
-plot_surface_vs_current_and_angle(
-    current_range=i_q_range,
+ax = plot_surface_vs_angle(
+    harm_map,
+    input_range=np.arange(0, 26),
     fixed_value=i_s_dq_mtpa.real,
-    theta_m_range=theta_m_range,
-    map_fcn=harm_map,
+    theta_m_range=np.deg2rad(np.arange(0, 61, 2)),
     input="i_q",
     output="tau_m",
-    val_data=val_data,
+    base=base,
     trn_data=trn_data,
-    opts=PlotOptions(
-        base=base,
-        lims={"x": (0, 2), "y": (0, 60), "z": (0, 1.5)},
-        ticks={"x": [0, 1, 2], "y": [0, 30, 60], "z": [0, 0.5, 1.0, 1.5]},
-        loci_levels_source="val",
-    ),
+    val_data=val_data,
 )
+ax.set(xlim=(0, 2), ylim=(0, 60), zlim=(0, 1.5))
+ax.set(xticks=[0, 1, 2], yticks=[0, 30, 60], zticks=[0, 0.5, 1, 1.5])
+plt.show()
 
 # %%
-# Plot torque vs angle.
+# Plot the torque as a function of the rotor angle at a constant current.
 
-theta_m_range = np.linspace(0, 2 * np.pi / k, 120)
-plot_output_vs_angle(
+ax = plot_output_vs_angle(
+    harm_map,
     fixed_value=i_s_dq_mtpa,
-    theta_m_range=theta_m_range,
-    map_fcn=harm_map,
-    val_data=val_data,
+    theta_m_range=np.linspace(0, 2 * np.pi / k, 120),
+    base=base,
     trn_data=trn_data,
-    opts=PlotOptions(
-        base=base,
-        lims={"x": (0, 60), "y": (0, 1)},
-        ticks={"x": [0, 15, 30, 45, 60], "y": [0, 0.2, 0.4, 0.6, 0.8, 1.0]},
-    ),
+    val_data=val_data,
 )
+ax.set(xlim=(0, 60), ylim=(0, 1), xticks=[0, 15, 30, 45, 60])
+plt.show()
 
 # %%
-# Print statistical error metrics on validation data.
+# Print the errors in the validation data.
 
-val_dict = dict(zip(["psi_s_dq", "i_s_dq", "theta_m", "tau_m"], val_data, strict=True))
-print_flux_map_errors_fem(map_fcn=harm_map, raw_data=val_dict, base=base)
+print_flux_map_errors(harm_map, val_data, base)

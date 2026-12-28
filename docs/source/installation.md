@@ -1,6 +1,6 @@
 # Installation
 
-The package requires Python 3.12 or newer, and it installs *motulator* and PyTorch as its dependencies. It supports *motulator* 0.31. A new release of *motulator* is supported after it has been tested.
+The package requires Python 3.12 or newer, and it installs *motulator* and PyTorch as its dependencies. It supports *motulator* 0.32. A new release of *motulator* is supported after it has been tested.
 
 ## Option 1: Use pip
 
@@ -30,7 +30,7 @@ pip install --index-url https://download.pytorch.org/whl/cpu torch
 ```
 ````
 
-The plots need a GUI library for *matplotlib*. On some Linux systems, it must be installed separately; see the [installation of *motulator*](https://aalto-electric-drives.github.io/motulator/installation.html).
+The plots need a GUI library for *matplotlib*. On some Linux systems, it must be installed separately, see the [installation of *motulator*](https://aalto-electric-drives.github.io/motulator/installation.html).
 
 ## Option 2: Clone the Repository
 

@@ -40,4 +40,8 @@ motulator <https://aalto-electric-drives.github.io/motulator/>
 ```{rubric} Acknowledgment
 ```
 
-This project has been sponsored by ABB Oy, the Aalto University House of AI, and the Research Council of Finland through the *Centre of Excellence in High-Speed Electromechanical Energy Conversion Systems*.
+```{include} ../../README.md
+---
+start-after: '## Acknowledgment'
+---
+```

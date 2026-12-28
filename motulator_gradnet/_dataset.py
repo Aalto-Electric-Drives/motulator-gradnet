@@ -1,5 +1,6 @@
 """Dataset classes and data loaders for GradNet training."""
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -10,6 +11,13 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
 
+def _training_indices(n: int, subsample: int, subsample_offset: int) -> np.ndarray:
+    """Get the indices of the training points of a dataset with `n` points."""
+    if not 0 <= subsample_offset < subsample:
+        raise ValueError("subsample_offset must be in the range [0, subsample)")
+    return np.arange(subsample_offset, n, subsample)
+
+
 # %%
 class BaseDataset(Dataset):
     """
@@ -17,12 +25,12 @@ class BaseDataset(Dataset):
 
     Parameters
     ----------
-    data_path : str | Path
+    dataset_path : str | Path
         Path to the npz file containing the dataset.
     base : ~motulator.drive.utils.BaseValues
-        Base values of target machine
+        Base values of the target machine.
     subsample : int, optional
-        Subsampling rate, defaults to 1 (no subsampling).
+        Subsampling factor, defaults to 1 (no subsampling).
     subsample_offset : int, optional
         Index of the first data point taken in the subsampling, defaults to 0. The
         offset is in the range from 0 to ``subsample - 1``.
@@ -31,19 +39,16 @@ class BaseDataset(Dataset):
 
     def __init__(
         self,
-        data_path: str | Path,
+        dataset_path: str | Path,
         base: BaseValues,
         subsample: int = 1,
         subsample_offset: int = 0,
     ) -> None:
-        if not 0 <= subsample_offset < subsample:
-            raise ValueError("subsample_offset must be in the range [0, subsample)")
-        with np.load(data_path) as data:
+        with np.load(dataset_path) as data:
             i_full = data["i_s_dq"].flatten()
             psi_full = data["psi_s_dq"].flatten()
             # Apply subsampling
-            indices = np.arange(subsample_offset, len(i_full), subsample)
-            self.indices = indices
+            indices = _training_indices(len(i_full), subsample, subsample_offset)
             # Load main fields
             i_s_dq = i_full[indices]
             psi_s_dq = psi_full[indices]
@@ -79,27 +84,15 @@ class BaseDataset(Dataset):
         mode: Literal["current_map", "flux_map"],
         k: int | None = None,
     ) -> tuple[Tensor, Tensor]:
-        """Prepare a batch for training."""
-        if k is None:
-            psi_d, psi_q, i_d, i_q = batch
-            if mode == "flux_map":
-                inputs = torch.stack((i_d, i_q), dim=1)
-                targets = torch.stack((psi_d, psi_q), dim=1)
-            else:
-                inputs = torch.stack((psi_d, psi_q), dim=1)
-                targets = torch.stack((i_d, i_q), dim=1)
-        else:
-            psi_d, psi_q, i_d, i_q, theta_m, _ = batch
-            cos_t = torch.cos(k * theta_m)
-            sin_t = torch.sin(k * theta_m)
-            if mode == "flux_map":
-                inputs = torch.stack((i_d, i_q, cos_t, sin_t), dim=1)
-                targets = torch.stack((psi_d, psi_q), dim=1)
-            else:
-                inputs = torch.stack((psi_d, psi_q, cos_t, sin_t), dim=1)
-                targets = torch.stack((i_d, i_q), dim=1)
-
-        return inputs, targets
+        """Prepare the inputs and the targets of the network from a batch."""
+        psi_d, psi_q, i_d, i_q = batch[:4]
+        inputs, targets = (psi_d, psi_q), (i_d, i_q)
+        if mode == "flux_map":
+            inputs, targets = targets, inputs
+        if k is not None:
+            theta_m = batch[4]
+            inputs = (*inputs, torch.cos(k * theta_m), torch.sin(k * theta_m))
+        return torch.stack(inputs, dim=1), torch.stack(targets, dim=1)
 
 
 # %%
@@ -109,12 +102,12 @@ class SpatialHarmonicsDataset(BaseDataset):
 
     Parameters
     ----------
-    data_path : str | Path
+    dataset_path : str | Path
         Path to the npz file containing the dataset.
     base : ~motulator.drive.utils.BaseValues
-        Base values of target machine
+        Base values of the target machine.
     subsample : int, optional
-        Subsampling rate, defaults to 1 (no subsampling).
+        Subsampling factor, defaults to 1 (no subsampling).
     subsample_offset : int, optional
         Index of the first data point taken in the subsampling, defaults to 0. The
         offset is in the range from 0 to ``subsample - 1``.
@@ -141,7 +134,7 @@ class SpatialHarmonicsDataset(BaseDataset):
             self.i_d[index],
             self.i_q[index],
             self.theta_m[index],  # Electrical angle (rad)
-            self.tau_m_theta[index],  # -dW_dtheta per pole pair (p.u.)
+            self.tau_m_theta[index],  # Harmonic torque component (p.u.)
         )
 
 
@@ -158,7 +151,7 @@ def get_loader(
     """Create a DataLoader for GradNet training data."""
     dataset_cls = SpatialHarmonicsDataset if k is not None else BaseDataset
     dataset = dataset_cls(
-        data_path=dataset_path,
+        dataset_path=dataset_path,
         base=base,
         subsample=subsample,
         subsample_offset=subsample_offset,
@@ -169,59 +162,37 @@ def get_loader(
 # %%
 def get_training_data(
     dataset_path: str | Path,
-    base: BaseValues,
     subsample: int = 1,
-    other_keys: list[str] | None = None,
     subsample_offset: int = 0,
+    other_keys: Sequence[str] = (),
 ) -> tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...]]:
     """
-    Get the training and validation data used by the model.
+    Get the training data and the validation data of a trained model.
 
-    This function re-instantiates the dataset with the same parameters to reproduce
-    the training set. Validation data is the set difference (complement).
+    The training data are the points taken in the subsampling, and the validation data
+    are the other points of the dataset.
 
     Parameters
     ----------
     dataset_path : str | Path
         Path to the npz file containing the dataset.
-    base : ~motulator.drive.utils.BaseValues
-        Base values of the target machine. They are only needed to re-instantiate the
-        dataset; the returned data are not normalized.
     subsample : int, optional
-        Subsampling rate used in the training, defaults to 1 (no subsampling).
-    other_keys : list[str] | None, optional
-        Additional fields of the npz file to be returned after the flux linkage and
-        current, defaults to None (no additional fields).
+        Subsampling factor used in the training, defaults to 1 (no subsampling).
     subsample_offset : int, optional
         Index of the first data point taken in the subsampling, defaults to 0.
+    other_keys : Sequence[str], optional
+        Additional fields of the npz file to be returned after the flux linkage and
+        the current, e.g., `("theta_m", "tau_m")`. Defaults to no additional fields.
 
     Returns
     -------
-    tuple
-         ((train_psi, train_i, ...), (val_psi, val_i, ...)), where the arrays are
-         flattened and in the units of the npz file.
+    tuple[tuple[ndarray, ...], tuple[ndarray, ...]]
+        Training data and validation data, both `(psi_s_dq, i_s_dq, ...)`, where the
+        arrays are flattened and in the units of the npz file.
 
     """
-    if other_keys is None:
-        other_keys = []
-
-    # Re-create the dataset to match training
-    ds = BaseDataset(
-        dataset_path, base=base, subsample=subsample, subsample_offset=subsample_offset
-    )
-
-    # Load full data
-    keys = ["psi_s_dq", "i_s_dq"] + other_keys
     with np.load(dataset_path) as data:
-        full_data = [data[k].flatten() for k in keys]
-
-    train_indices = ds.indices
-
-    # Validation data is the complement
-    mask = np.ones(len(full_data[0]), dtype=bool)
-    mask[train_indices] = False
-
-    train_out = tuple(arr[train_indices] for arr in full_data)
-    val_out = tuple(arr[mask] for arr in full_data)
-
-    return train_out, val_out
+        fields = [data[key].flatten() for key in ("psi_s_dq", "i_s_dq", *other_keys)]
+    is_trn = np.zeros(fields[0].shape, dtype=bool)
+    is_trn[_training_indices(is_trn.size, subsample, subsample_offset)] = True
+    return tuple(x[is_trn] for x in fields), tuple(x[~is_trn] for x in fields)

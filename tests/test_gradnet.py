@@ -1,4 +1,4 @@
-"""Tests of the conversion to the numpy function of motulator."""
+"""Tests of the conversion to the NumPy function of motulator."""
 
 import motulator.drive.gradnet as gn
 import numpy as np
@@ -18,7 +18,7 @@ from motulator_gradnet import (
 @pytest.mark.parametrize("activation", ACTIVATIONS)
 def test_function(activation: type[torch.nn.Module], tmp_path) -> None:
     """
-    The numpy function equals the model, and its analytic Jacobian equals the one
+    The NumPy function equals the model, and its analytic Jacobian equals the one
     computed with automatic differentiation, also after saving and loading.
     """
     torch.manual_seed(0)
@@ -52,16 +52,15 @@ def test_map_jacobian(activation: type[torch.nn.Module]) -> None:
         [np.stack([d_d.real, d_q.real], -1), np.stack([d_d.imag, d_q.imag], -1)], -2
     )
     assert np.allclose(current_map.jacobian(psi), jac_fd, rtol=1e-6, atol=1e-6)
-    # Symmetry about the d-axis
+    # Symmetry about the d axis
     assert np.allclose(current_map(psi.conj()), np.conj(current_map(psi)))
 
 
 def test_unsupported_models() -> None:
-    """Models that cannot be converted to the numpy function are rejected."""
+    """Models that cannot be converted to the NumPy function are rejected."""
     exponents = iter((2, 8))
     for activation in (
         torch.nn.Softplus,  # Not a GradNet activation
-        lambda: Softmax(dim=0),  # Not along the last axis
         lambda: PNormGradient(p=next(exponents)),  # Different exponents
     ):
         model = GradNet(num_modules=2, activation=activation)

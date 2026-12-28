@@ -1,20 +1,17 @@
 """Classes and functions for training GradNet magnetic models."""
 
-import random
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, cast
 
-import numpy as np
 import torch
-import torch.nn.functional as F
 from motulator.drive.utils import BaseValues
 from torch import Tensor
 from torch.utils.data import DataLoader
 from tqdm import trange
 
-import motulator_gradnet._gn as gn
 from motulator_gradnet._dataset import BaseDataset, SpatialHarmonicsDataset, get_loader
+from motulator_gradnet._gn import GradNet, PNormGradient, to_function
 
 
 # %%
@@ -23,7 +20,7 @@ class Trainer:
     Trainer class for GradNet models.
 
     The loss is computed from the output symmetrized about the d axis, in the same way
-    as the maps of motulator evaluate the trained model.
+    as the maps of *motulator* evaluate the trained model.
 
     Parameters
     ----------
@@ -36,7 +33,7 @@ class Trainer:
     mode : {"current_map", "flux_map"}
         Which map to learn.
     k : int | None
-        Spatial harmonics order. If None, no harmonics are used.
+        Spatial harmonic order. If None, no harmonics are used.
     lr : float
         Learning rate for the optimizer.
     i_low : float, optional
@@ -49,7 +46,7 @@ class Trainer:
 
     def __init__(
         self,
-        model: gn.GradNet,
+        model: GradNet,
         data_loader: DataLoader,
         dataset: BaseDataset | SpatialHarmonicsDataset,
         mode: Literal["current_map", "flux_map"],
@@ -61,16 +58,12 @@ class Trainer:
         self.model = model
         self.data_loader = data_loader
         self.dataset = dataset
-        self.mode = mode
+        self.mode: Literal["current_map", "flux_map"] = mode
         self.k = k
         self.i_low = i_low
         self.weight_low = weight_low
-        # Mean weight over the whole training set, which normalizes the loss so that
-        # each batch gives an unbiased estimate of the weighted loss of the whole set
-        self.w_mean = 1.0
-        if weight_low != 1.0:
-            w = self._point_weights(dataset.i_d, dataset.i_q)
-            self.w_mean = float(w.mean())
+        # Mean weight over the training set, which normalizes the loss
+        self.w_mean = float(self._point_weights(dataset.i_d, dataset.i_q).mean())
         self.optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
 
     def train_epoch(self) -> float:
@@ -104,57 +97,38 @@ class Trainer:
         is_low = i_d**2 + i_q**2 < self.i_low**2
         return torch.where(is_low, self.weight_low, 1.0)
 
-    def _weights(self, batch: tuple[Tensor, ...]) -> Tensor | None:
-        """Return the normalized loss weights of the batch, or None if unweighted."""
-        if self.weight_low == 1.0:
-            return None
-        # The current of the data point is used in both modes
-        return self._point_weights(batch[2], batch[3]) / self.w_mean
-
     def _compute_loss_no_harmonics(self, batch: tuple[Tensor, ...]) -> Tensor:
         """Compute loss for a batch without spatial harmonics."""
-        mode = cast(Literal["current_map", "flux_map"], self.mode)
-        inputs, targets = self.dataset.prepare_batch(batch, mode)
+        inputs, targets = self.dataset.prepare_batch(batch, self.mode)
         output = self._output(inputs)
-        return _mse_loss(output, targets, self._weights(batch))
+        w = self._point_weights(batch[2], batch[3]) / self.w_mean
+        return _mse_loss(output, targets, w)
 
     def _compute_loss_with_harmonics(self, batch: tuple[Tensor, ...]) -> Tensor:
         """Compute loss for a batch with spatial harmonics."""
-        mode = cast(Literal["current_map", "flux_map"], self.mode)
         k = cast(int, self.k)
-        inputs, targets = self.dataset.prepare_batch(batch, mode, k)
-        _, _, _, _, theta_m, tau_m_theta = batch
-        cos_t = torch.cos(k * theta_m)
-        sin_t = torch.sin(k * theta_m)
+        inputs, targets = self.dataset.prepare_batch(batch, self.mode, k)
+        cos_t, sin_t, tau_m_theta = inputs[:, 2], inputs[:, 3], batch[5]
         output = self._output(inputs)
-        dW_dcos = output[:, 2]
-        dW_dsin = output[:, 3]
-        dW_dtheta = k * (cos_t * dW_dsin - sin_t * dW_dcos)
+        # Per-unit torque component due to the spatial harmonics, dW/dtheta_m of the
+        # co-energy or -dW/dtheta_m of the magnetic energy
+        dW_dtheta = k * (cos_t * output[:, 3] - sin_t * output[:, 2])
+        tau_m_theta_pred = -dW_dtheta if self.mode == "current_map" else dW_dtheta
 
-        # Dataset is normalized to per-unit values
-        if mode == "current_map":
-            tau_m_theta_pred = -dW_dtheta
-        else:
-            tau_m_theta_pred = dW_dtheta
-
-        w = self._weights(batch)
+        w = self._point_weights(batch[2], batch[3]) / self.w_mean
         loss_main = _mse_loss(output[:, :2], targets, w)
         loss_tau = _mse_loss(tau_m_theta_pred, tau_m_theta, w)
         return loss_main + loss_tau
 
 
-def _mse_loss(output: Tensor, targets: Tensor, w: Tensor | None) -> Tensor:
-    """Mean squared error, weighted over the data points if `w` is given."""
-    if w is None:
-        return F.mse_loss(output, targets)
+def _mse_loss(output: Tensor, targets: Tensor, w: Tensor) -> Tensor:
+    """Mean squared error weighted over the data points."""
     err2 = (output - targets) ** 2
-    if err2.ndim > 1:
-        err2 = err2.mean(dim=1)
-    return (w * err2).mean()
+    return (w * err2.reshape(len(w), -1).mean(dim=1)).mean()
 
 
 # %%
-def train_gradnet(  # noqa: PLR0913
+def train_gradnet(  # noqa: PLR0913, PLR0917
     dataset_path: str | Path,
     base: BaseValues,
     is_flux_map: bool = False,
@@ -166,32 +140,32 @@ def train_gradnet(  # noqa: PLR0913
     lr: float = 1e-3,
     save_model_path: str | Path | None = None,
     subsample: int = 1,
-    activation: Callable[[], torch.nn.Module] | None = None,
+    subsample_offset: int = 0,
+    activation: Callable[[], torch.nn.Module] = PNormGradient,
     device: torch.device | None = None,
-    *,
     i_low: float = 0.0,
     weight_low: float = 1.0,
-    subsample_offset: int = 0,
     seed: int = 42,
 ) -> None:
     """
     Train and save the GradNet model.
 
     The loss is computed from the output symmetrized about the d axis, in the same way
-    as the maps of motulator evaluate the trained model. Hence, the dataset does not
+    as the maps of *motulator* evaluate the trained model. Hence, the dataset does not
     need to contain the points mirrored about the d axis.
 
     Parameters
     ----------
     dataset_path : str | Path
-        Path to the training data file (npz format).
+        Path of the npz file with the arrays `i_s_dq` (A) and `psi_s_dq` (Vs) and, with
+        spatial harmonics, `theta_m` (rad) and `tau_m` (Nm, per pole pair).
     base : ~motulator.drive.utils.BaseValues
         Base values of the target machine. The training data are normalized with the
         base current and flux linkage, which are also stored in the model.
     is_flux_map : bool, optional
-        Whether the model is a flux map or current map, defaults to False.
-    k : int | None, optional
-        Spatial harmonics order. If None, no harmonics are used, defaults to None.
+        If True, a flux map is trained, otherwise a current map, defaults to False.
+    k : int, optional
+        Spatial harmonic order. If not given, no harmonics are used.
     num_modules : int, optional
         Number of GradNet modules, defaults to 1.
     embed_dim : int, optional
@@ -202,44 +176,30 @@ def train_gradnet(  # noqa: PLR0913
         Number of training epochs, defaults to 2000.
     lr : float, optional
         Learning rate for the optimizer, defaults to 1e-3.
-    save_model_path : str | Path | None, optional
-        Path to save the trained model as an npz file (see `to_function`). If None,
-        saves to `model.npz` in current directory.
+    save_model_path : str | Path, optional
+        Path of the npz file to which the trained model is saved (see `to_function`),
+        defaults to `model.npz` in the current directory.
     subsample : int, optional
         Subsampling factor for the training data, defaults to 1 (uses all data).
-    activation : Callable[[], torch.nn.Module] | None, optional
-        Activation function factory, defaults to PNormGradient. The trained model is
-        saved as a numpy function, which supports the activations in `ACTIVATIONS`.
-    device : torch.device | None, optional
-        Device to use for training. If None, automatically selects CUDA if available,
-        otherwise CPU.
+    subsample_offset : int, optional
+        Index of the first data point taken in the subsampling, defaults to 0.
+    activation : Callable[[], torch.nn.Module], optional
+        Activation function factory, defaults to `PNormGradient`. The trained model is
+        saved as a NumPy function, which supports the activations in `ACTIVATIONS`.
+    device : torch.device, optional
+        Device used in the training, defaults to CUDA if available, otherwise CPU.
     i_low : float, optional
         Current limit (A, peak value) defining the low-current region, defaults to 0.
     weight_low : float, optional
         Loss weight of the data points whose current magnitude is below `i_low`,
-        defaults to 1 (unweighted loss). The low-current region is determined by the
-        current of the data point for both flux and current maps. A weight above 1
-        improves the accuracy at low currents, where a uniform data grid gives only a
-        few points. The weights are normalized with their mean over the training set,
-        so the loss of each batch is an unbiased estimate of the weighted loss of the
-        whole set, which corresponds to repeating those points `weight_low` times in the
-        dataset, except that the number of steps per epoch is unchanged.
-    subsample_offset : int, optional
-        Index of the first data point taken in the subsampling, defaults to 0. The
-        training sets with the offsets from 0 to ``subsample - 1`` are disjoint and
-        cover the whole dataset, which allows the sensitivity of the trained map to
-        the selection of the training points to be evaluated.
+        defaults to 1 (unweighted loss). A weight above 1 improves the accuracy at low
+        currents, where a uniform current grid has only a few points.
     seed : int, optional
         Seed of the random number generators, defaults to 42. The seed determines the
         initial weights and the order of the data points in the batches.
 
     """
-    # Set random seed for reproducibility
-    random.seed(seed)
-    np.random.seed(seed)
     torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
 
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -247,8 +207,6 @@ def train_gradnet(  # noqa: PLR0913
 
     # Initialize model and data
     mode = "flux_map" if is_flux_map else "current_map"
-    if activation is None:
-        activation = gn.PNormGradient
     in_dim = 4 if k is not None else 2
     mu_dim = 2
 
@@ -263,7 +221,7 @@ def train_gradnet(  # noqa: PLR0913
     )
     dataset = cast(BaseDataset | SpatialHarmonicsDataset, data_loader.dataset)
 
-    model = gn.GradNet(
+    model = GradNet(
         in_dim,
         mu_dim,
         num_modules,
@@ -273,64 +231,29 @@ def train_gradnet(  # noqa: PLR0913
         psi_base=dataset.psi_base,
         i_base=dataset.i_base,
     ).to(device)
-    gn.to_function(model)  # Raises if the model cannot be saved
-    _run_training_loop(
-        model,
-        data_loader,
-        mode,
-        k,
-        lr,
-        epochs,
-        activation,
-        description="Training",
-        i_low=i_low / dataset.i_base,
-        weight_low=weight_low,
-    )
+    to_function(model)  # Raises if the model cannot be saved
+    _print_training_info(model, dataset)
+    i_low = i_low / dataset.i_base
+    trainer = Trainer(model, data_loader, dataset, mode, k, lr, i_low, weight_low)
+    for epoch in trange(epochs, desc="Training"):
+        total_loss = trainer.train_epoch()
+        if epoch % (epochs // 10 if epochs > 10 else 1) == 0 or epoch == epochs - 1:
+            print(f"[Training {epoch}] Loss: {total_loss / len(data_loader):.6f}")
 
-    # Print model parameters and weights
-    print("\nModel parameters and weights:\n" + "-" * 40)
-    for name, param in model.named_parameters():
-        print(f"{name}: {param.shape}\n{param.data}\n{'-' * 40}")
-
-    # Save the model as a numpy function
+    # Save the model as a NumPy function
     if save_model_path is None:
         save_model_path = Path.cwd() / "model.npz"
     save_model_path = Path(save_model_path)
     save_model_path.parent.mkdir(parents=True, exist_ok=True)
-    gn.to_function(model).save(save_model_path)
-
-
-def _run_training_loop(
-    model,
-    data_loader,
-    mode,
-    k,
-    lr,
-    epochs,
-    activation,
-    description="Epoch",
-    i_low=0.0,
-    weight_low=1.0,
-) -> None:
-    """Helper to run training loop for a given data loader."""
-    dataset = cast(BaseDataset | SpatialHarmonicsDataset, data_loader.dataset)
-    _print_training_info(model, dataset, activation)
-    trainer = Trainer(model, data_loader, dataset, mode, k, lr, i_low, weight_low)
-    for epoch in trange(epochs, desc=description):
-        total_loss = trainer.train_epoch()
-        if epoch % (epochs // 10 if epochs > 10 else 1) == 0 or epoch == epochs - 1:
-            avg_loss = total_loss / len(data_loader)
-            print(f"[{description} {epoch}] Loss: {avg_loss:.6f}")
+    to_function(model).save(save_model_path)
 
 
 # %%
 def _print_training_info(
-    model: gn.GradNet,
-    dataset: BaseDataset | SpatialHarmonicsDataset,
-    activation: Callable[[], torch.nn.Module],
+    model: GradNet, dataset: BaseDataset | SpatialHarmonicsDataset
 ) -> None:
     """Print information about the training configuration."""
-    print(f"Activation: {activation.__name__}")
+    print(f"Activation: {type(model.blocks[0].act).__name__}")
     n_trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"Trainable parameters: {n_trainable}")
 
