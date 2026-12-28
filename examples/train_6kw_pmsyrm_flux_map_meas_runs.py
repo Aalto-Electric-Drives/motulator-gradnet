@@ -3,7 +3,7 @@
 ==============================================
 
 This example evaluates how the selection of the training points affects a GradNet
-flux-linkage map of a 5.6-kW PM synchronous reluctance machine (Baldor
+flux linkage map of a 5.6-kW PM synchronous reluctance machine (Baldor
 ECS101M0H7EF4). Every 10th point of the measured dataset is used for training, and
 the training is repeated for each of the 10 possible starting points of this
 selection. The seed of the random number generators, which determines the initial
@@ -13,6 +13,7 @@ maps and other datasets. The 10 training runs take a few minutes in total.
 
 """
 
+# %%
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -21,9 +22,6 @@ import numpy as np
 from motulator.drive import utils
 
 from motulator_gradnet import PNormGradient, get_training_data, train_gradnet
-
-# %%
-# Compute base values based on the nominal values.
 
 nom = utils.NominalValues(U=460, I=8.8, f=60, P=5.6e3, tau=29.7)
 base = utils.BaseValues.from_nominal(nom, n_p=2)
@@ -57,9 +55,7 @@ with TemporaryDirectory() as tmp:
             seed=offset,
         )
         flux_map_fcn = gn.FluxMap(gn.load_gradnet(model_path))
-        _, (psi_s_dq, i_s_dq) = get_training_data(
-            dataset_path, base=base, subsample=subsample, subsample_offset=offset
-        )
+        _, (psi_s_dq, i_s_dq) = get_training_data(dataset_path, subsample, offset)
         err = np.abs(flux_map_fcn(i_s_dq) - psi_s_dq) / base.psi
         e_rms.append(np.sqrt(np.mean(err**2)))
         e_max.append(np.max(err))

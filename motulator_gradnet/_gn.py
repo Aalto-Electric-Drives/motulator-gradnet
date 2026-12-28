@@ -1,11 +1,11 @@
 """
-Gradient networks (GradNets) defined with PyTorch, and their conversion to numpy.
+Gradient networks (GradNets) defined with PyTorch, and their conversion to NumPy.
 
 A GradNet models the current map or the flux linkage map of a synchronous machine as
 the gradient of a scalar state function, the magnetic energy or co-energy, so the map
 is a conservative vector field by construction. The monotonicity of the
 flux-linkage--current map is also ensured. A trained network is converted to the
-numpy function of motulator by `to_function`.
+NumPy function of *motulator* by `to_function`.
 
 """
 
@@ -23,17 +23,12 @@ from torch.nn import init
 class Softmax(nn.Module):
     """Softmax activation function."""
 
-    def __init__(
-        self, dim: int = -1, beta_log0: float = 2.0, freeze_beta: bool = False
-    ) -> None:
+    def __init__(self, beta_log0: float = 2.0) -> None:
         super().__init__()
-        self.dim = dim
         self.beta_log = nn.Parameter(torch.tensor(beta_log0, dtype=torch.float32))
-        if freeze_beta:
-            self.beta_log.requires_grad = False
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return F.softmax(torch.exp(self.beta_log) * x, dim=self.dim)
+        return F.softmax(torch.exp(self.beta_log) * x, dim=-1)
 
 
 # %%
@@ -45,29 +40,26 @@ class PNormGradient(nn.Module):
     positive even integer. This potential function corresponds to a smooth p-norm, which
     is convex, thus guaranteeing monotonicity.
 
+    Parameters
+    ----------
+    p : int, optional
+        Exponent p, a positive even integer, defaults to 8.
+    beta_log0 : float, optional
+        Initial value of the logarithm of beta, defaults to 0.
+
     """
 
-    def __init__(
-        self,
-        dim: int = -1,
-        p: int = 8,
-        beta_log0: float = 0.0,
-        freeze_beta: bool = False,
-    ) -> None:
+    def __init__(self, p: int = 8, beta_log0: float = 0.0) -> None:
         super().__init__()
         if p < 2 or p % 2 != 0:
             raise ValueError("p must be a positive even integer")
-        self.dim = dim
-        self.q = p - 1
+        self.p = p
         self.beta_log = nn.Parameter(torch.tensor(beta_log0, dtype=torch.float32))
-        if freeze_beta:
-            self.beta_log.requires_grad = False
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = torch.exp(self.beta_log) * x
-        norm = 1 + torch.sum(x.pow(self.q + 1), dim=self.dim, keepdim=True)
-        norm = norm.pow(self.q / (self.q + 1))
-        return x.pow(self.q) / norm
+        norm = 1 + torch.sum(x**self.p, dim=-1, keepdim=True)
+        return x ** (self.p - 1) / norm ** (1 - 1 / self.p)
 
 
 # %%
@@ -147,7 +139,7 @@ class GradNet(nn.Module):
     psi_base : float, optional
         Base value of the flux linkage (Vs), defaults to 1.0. The network operates in
         per-unit quantities. The base values are stored in the model and used by the
-        maps of motulator (e.g., `~motulator.drive.gradnet.CurrentMap`) to convert
+        maps of *motulator* (e.g., `~motulator.drive.gradnet.CurrentMap`) to convert
         between SI units and per-unit quantities.
     i_base : float, optional
         Base value of the current (A), defaults to 1.0.
@@ -169,11 +161,9 @@ class GradNet(nn.Module):
         i_base: float = 1.0,
     ) -> None:
         super().__init__()
-        self.num_modules = num_modules
         self.blocks = nn.ModuleList(
-            [GradNetModule(in_dim, embed_dim, activation) for i in range(num_modules)]
+            [GradNetModule(in_dim, embed_dim, activation) for _ in range(num_modules)]
         )
-        self.in_dim = in_dim
         self.bias = nn.Parameter(torch.zeros(in_dim))
         self.mu_log = nn.Parameter(torch.full((mu_dim,), mu_log0))
         self.non_mu_dim = in_dim - mu_dim
@@ -191,19 +181,19 @@ class GradNet(nn.Module):
         return z
 
 
-# Activations supported by the numpy function of motulator
+# Activations supported by the NumPy function of motulator
 ACTIVATIONS = (Softmax, PNormGradient, Squareplus, AlgebraicSigmoid)
 
 
 # %%
 def to_function(model: GradNet) -> GradNetFunction:
     """
-    Convert a trained model to the numpy function of motulator.
+    Convert a trained model to the NumPy function of *motulator*.
 
-    The modules of the model must have the same activation, one of `ACTIVATIONS`
-    applied along the last axis (the default), with the same exponent `p`. The
-    function is evaluated in double precision. It is saved to an npz file by its
-    method `save` and loaded by `motulator.drive.gradnet.load_gradnet`.
+    The modules of the model must have the same activation, one of `ACTIVATIONS`, with
+    the same exponent `p`. The function is evaluated in double precision. It is saved to
+    an npz file by its method `save` and loaded by
+    `motulator.drive.gradnet.load_gradnet`.
 
     Parameters
     ----------
@@ -213,22 +203,16 @@ def to_function(model: GradNet) -> GradNetFunction:
     Returns
     -------
     ~motulator.drive.gradnet.GradNetFunction
-        The model as a numpy function.
+        The model as a NumPy function.
 
     """
-    # Activation of the modules: the class, the axis, and the exponent q = p - 1
-    activations = {
-        (type(m.act), getattr(m.act, "dim", -1), getattr(m.act, "q", -1))
-        for m in model.blocks
-    }
+    activations = {(type(m.act), getattr(m.act, "p", 0)) for m in model.blocks}
     if len(activations) != 1:
         raise ValueError("The modules must have the same activation")
-    act, dim, q = activations.pop()
+    act, p = activations.pop()
     if act not in ACTIVATIONS:
         name = f"{act.__module__}.{act.__qualname__}"
         raise ValueError(f"Activation {name} not supported, see ACTIVATIONS")
-    if dim != -1:
-        raise ValueError("The activation must be applied along the last axis")
     par = {
         key: value.detach().cpu().numpy().astype(float)
         for key, value in model.state_dict().items()
@@ -241,7 +225,7 @@ def to_function(model: GradNet) -> GradNetFunction:
         mu_log=par["mu_log"],
         bias=par["bias"],
         activation=act.__name__,
-        p=q + 1,
+        p=p,
         psi_base=float(par["psi_base"]),
         i_base=float(par["i_base"]),
     )

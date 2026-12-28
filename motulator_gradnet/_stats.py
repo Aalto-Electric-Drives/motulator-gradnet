@@ -1,92 +1,94 @@
-"""Statistical utilities for GradNet examples."""
+"""Error metrics of the trained maps."""
+
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 from motulator.drive.utils import BaseValues
 
 
-def _get_base_values(base) -> BaseValues:
-    """Return base values."""
-    if base is None:
-        return BaseValues.unity()
-    return base
-
-
-def compute_errors(y_true, y_pred, scale: float) -> dict[str, float]:
-    err = np.abs(np.asarray(y_pred) - np.asarray(y_true)) / float(scale)
-    return {
-        "rmse": float(np.sqrt(np.mean(err**2))),
-        "max": float(np.max(err)),
-        "std": float(np.std(err)),
-    }
-
-
-def print_errors(name: str, y_true, y_pred, scale: float, unit: str = " p.u.") -> None:
-    """Print RMSE/max/std of |y_pred - y_true|/scale with a unit suffix."""
-    e = compute_errors(y_true, y_pred, scale=scale)
-    print(
-        f"{name}: "
-        f"rmse={e['rmse']:.3f}{unit}, "
-        f"max={e['max']:.3f}{unit}, "
-        f"std={e['std']:.3f}{unit}"
-    )
-
-
-def _split_meas_tuple_or_dict(data) -> tuple[np.ndarray, np.ndarray]:
-    """Return (psi_s_dq, i_s_dq) from either a tuple or an np.load dict-like."""
-    if isinstance(data, tuple) or isinstance(data, list):
-        psi_s_dq, i_s_dq = data
-        return psi_s_dq, i_s_dq
-    return data["psi_s_dq"], data["i_s_dq"]
-
-
-def print_current_map_errors_meas(
-    current_map, data, base: BaseValues | None = None
-) -> None:
-    """Print error metrics for a measured current map."""
-    unit = " p.u." if base is not None else ""
-    base = _get_base_values(base)
-    psi_s_dq, i_s_dq = _split_meas_tuple_or_dict(data)
-    i_pred = current_map(psi_s_dq)
-    print_errors("Current-map error metrics", i_s_dq, i_pred, base.i, unit=unit)
-
-
-def print_flux_map_errors_meas(flux_map, data, base: BaseValues | None = None) -> None:
-    """Print error metrics for a measured flux map."""
-    unit = " p.u." if base is not None else ""
-    base = _get_base_values(base)
-    psi_s_dq, i_s_dq = _split_meas_tuple_or_dict(data)
-    psi_pred = flux_map(i_s_dq)
-    print_errors("Flux-map error metrics", psi_s_dq, psi_pred, base.psi, unit=unit)
-
-
 # %%
-def print_flux_map_errors_fem(map_fcn, raw_data, base) -> None:
-    unit = " p.u." if base is not None else ""
-    base = _get_base_values(base)
-    i_s_dq, psi_s_dq, theta_m, tau_m = (
-        raw_data["i_s_dq"],
-        raw_data["psi_s_dq"],
-        raw_data["theta_m"],
-        raw_data["tau_m"],
+def _print_errors(name: str, x: Any, x_map: Any, scale: float, unit: str) -> None:
+    """Print the errors of the map divided by the scale."""
+    err = np.abs(np.asarray(x_map) - np.asarray(x)) / scale
+    rms, std = np.sqrt(np.mean(err**2)), np.std(err)
+    print(
+        f"{name}: rms={rms:.3f} {unit}, max={np.max(err):.3f} {unit}, "
+        f"std={std:.3f} {unit}"
     )
-    print("Error metrics:")
-    psi_pred, tau_pred = map_fcn(i_s_dq, np.exp(1j * theta_m))
-    print_errors("Flux linkage", psi_s_dq, psi_pred, base.psi, unit=unit)
-    # The torque values are per pole pair
-    print_errors("Torque", tau_m, tau_pred, base.tau / base.n_p, unit=unit)
 
 
-def print_current_map_errors_fem(map_fcn, raw_data, base) -> None:
-    unit = " p.u." if base is not None else ""
-    base = _get_base_values(base)
-    i_s_dq, psi_s_dq, theta_m, tau_m = (
-        raw_data["i_s_dq"],
-        raw_data["psi_s_dq"],
-        raw_data["theta_m"],
-        raw_data["tau_m"],
-    )
-    print("Error metrics:")
-    i_pred, tau_pred = map_fcn(psi_s_dq, np.exp(1j * theta_m))
-    print_errors("Current", i_s_dq, i_pred, base.i, unit=unit)
-    # The torque values are per pole pair
-    print_errors("Torque", tau_m, tau_pred, base.tau / base.n_p, unit=unit)
+def _evaluate_map(
+    map_fcn: Callable, x: np.ndarray, harmonics: list[np.ndarray]
+) -> tuple[Any, Any]:
+    """Evaluate the map, giving also the torque with the spatial harmonics."""
+    if harmonics:
+        return map_fcn(x, np.exp(1j * harmonics[0]))
+    return map_fcn(x), None
+
+
+def _print_torque_errors(
+    harmonics: list[np.ndarray], tau_m_map: Any, base: BaseValues | None
+) -> None:
+    """Print the errors of the torque per pole pair, if the map gives it."""
+    if harmonics:
+        scale, unit = (1.0, "Nm") if base is None else (base.tau / base.n_p, "p.u.")
+        _print_errors("Torque", harmonics[1], tau_m_map, scale, unit)
+
+
+def print_current_map_errors(
+    current_map: Callable, data: tuple[np.ndarray, ...], base: BaseValues | None = None
+) -> None:
+    """
+    Print the errors of a current map.
+
+    The root-mean-square value, the maximum, and the standard deviation of the error
+    magnitude are printed.
+
+    Parameters
+    ----------
+    current_map : Callable
+        Current map, e.g., `~motulator.drive.gradnet.CurrentMap` or, with spatial
+        harmonics, `~motulator.drive.gradnet.CurrentMapWithHarmonics`.
+    data : tuple[ndarray, ...]
+        Reference data `(psi_s_dq, i_s_dq)` or, with spatial harmonics,
+        `(psi_s_dq, i_s_dq, theta_m, tau_m)`, see `get_training_data`.
+    base : ~motulator.drive.utils.BaseValues, optional
+        Base values for scaling the errors. If not given, the errors are in SI units,
+        that of the torque per pole pair.
+
+    """
+    psi_s_dq, i_s_dq, *harmonics = data
+    i_s_dq_map, tau_m_map = _evaluate_map(current_map, psi_s_dq, harmonics)
+    scale, unit = (1.0, "A") if base is None else (base.i, "p.u.")
+    _print_errors("Current", i_s_dq, i_s_dq_map, scale, unit)
+    _print_torque_errors(harmonics, tau_m_map, base)
+
+
+def print_flux_map_errors(
+    flux_map: Callable, data: tuple[np.ndarray, ...], base: BaseValues | None = None
+) -> None:
+    """
+    Print the errors of a flux map.
+
+    The root-mean-square value, the maximum, and the standard deviation of the error
+    magnitude are printed.
+
+    Parameters
+    ----------
+    flux_map : Callable
+        Flux map, e.g., `~motulator.drive.gradnet.FluxMap` or, with spatial harmonics,
+        `~motulator.drive.gradnet.FluxMapWithHarmonics`.
+    data : tuple[ndarray, ...]
+        Reference data `(psi_s_dq, i_s_dq)` or, with spatial harmonics,
+        `(psi_s_dq, i_s_dq, theta_m, tau_m)`, see `get_training_data`.
+    base : ~motulator.drive.utils.BaseValues, optional
+        Base values for scaling the errors. If not given, the errors are in SI units,
+        that of the torque per pole pair.
+
+    """
+    psi_s_dq, i_s_dq, *harmonics = data
+    psi_s_dq_map, tau_m_map = _evaluate_map(flux_map, i_s_dq, harmonics)
+    scale, unit = (1.0, "Vs") if base is None else (base.psi, "p.u.")
+    _print_errors("Flux linkage", psi_s_dq, psi_s_dq_map, scale, unit)
+    _print_torque_errors(harmonics, tau_m_map, base)

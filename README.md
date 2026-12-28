@@ -1,6 +1,6 @@
 # motulator-gradnet
 
-**Training of gradient-network magnetic models of synchronous machines for [motulator](https://github.com/Aalto-Electric-Drives/motulator)**
+**Training of gradient-network magnetic models of synchronous machines for [*motulator*](https://github.com/Aalto-Electric-Drives/motulator)**
 
 [![PyPI version](https://img.shields.io/pypi/v/motulator-gradnet.svg)](https://pypi.org/project/motulator-gradnet/)
 
@@ -34,7 +34,7 @@ from motulator.drive import utils
 from motulator_gradnet import (
     PNormGradient,
     get_training_data,
-    print_flux_map_errors_meas,
+    print_flux_map_errors,
     train_gradnet,
 )
 
@@ -61,8 +61,8 @@ flux_map = gn.FluxMap(gn.load_gradnet("flux_map.npz"))
 print(flux_map(5 + 8j))  # Flux linkage (Vs) at the current (A)
 
 # Compare with the data points not used in the training
-_, val_data = get_training_data(dataset_path, base, subsample=10)
-print_flux_map_errors_meas(flux_map, val_data, base)
+_, val_data = get_training_data(dataset_path, subsample=10)
+print_flux_map_errors(flux_map, val_data, base)
 ```
 
 The map is used in the machine models and control systems of *motulator* through its parameter classes, e.g., `SaturatedSynchronousMachinePars(n_p=2, R_s=0.63, psi_s_dq_fcn=flux_map)`. Complete examples, which also train current maps and maps with spatial harmonics, are in the [example gallery](https://aalto-electric-drives.github.io/motulator-gradnet/examples/index.html), and simulation examples using the trained maps are in the [documentation of *motulator*](https://aalto-electric-drives.github.io/motulator/drive_examples/index.html).

@@ -1,14 +1,14 @@
 """
-Training of gradient networks (GradNets) for the magnetic models of motulator.
+Training of gradient networks (GradNets) for the magnetic models of *motulator*.
 
 GradNets model the current and flux linkage maps of synchronous machines, including
 spatial harmonics, learned from measured or finite-element data [#Li2026]_. A GradNet
 is the gradient of a scalar state function, the magnetic energy or co-energy, so the
 map is a conservative vector field by construction [#Cha2025]_, and the monotonicity of
 the flux-linkage--current map is also ensured. The networks are defined and trained
-with PyTorch (`GradNet`, `train_gradnet`). A trained network is saved as the numpy
+with PyTorch (`GradNet`, `train_gradnet`). A trained network is saved as the NumPy
 function `motulator.drive.gradnet.GradNetFunction`, which the magnetic maps of
-motulator (e.g., `motulator.drive.gradnet.FluxMap`) evaluate without PyTorch. The
+*motulator* (e.g., `motulator.drive.gradnet.FluxMap`) evaluate without PyTorch. The
 trained maps are compared with the data using the plotting and error functions.
 
 References
@@ -31,17 +31,8 @@ from motulator_gradnet._gn import (
     Squareplus,
     to_function,
 )
-from motulator_gradnet._plot import (
-    PlotOptions,
-    plot_output_vs_angle,
-    plot_surface_vs_current_and_angle,
-)
-from motulator_gradnet._stats import (
-    print_current_map_errors_fem,
-    print_current_map_errors_meas,
-    print_flux_map_errors_fem,
-    print_flux_map_errors_meas,
-)
+from motulator_gradnet._plot import plot_output_vs_angle, plot_surface_vs_angle
+from motulator_gradnet._stats import print_current_map_errors, print_flux_map_errors
 from motulator_gradnet._train import train_gradnet
 
 __all__ = [
@@ -49,16 +40,13 @@ __all__ = [
     "AlgebraicSigmoid",
     "GradNet",
     "PNormGradient",
-    "PlotOptions",
     "Softmax",
     "Squareplus",
     "get_training_data",
     "plot_output_vs_angle",
-    "plot_surface_vs_current_and_angle",
-    "print_current_map_errors_fem",
-    "print_current_map_errors_meas",
-    "print_flux_map_errors_fem",
-    "print_flux_map_errors_meas",
+    "plot_surface_vs_angle",
+    "print_current_map_errors",
+    "print_flux_map_errors",
     "to_function",
     "train_gradnet",
 ]

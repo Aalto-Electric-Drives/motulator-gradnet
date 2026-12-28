@@ -7,6 +7,7 @@ reluctance machine (Baldor ECS101M0H7EF4) from a FEM dataset with spatial harmon
 
 """
 
+# %%
 from pathlib import Path
 
 import motulator.drive.gradnet as gn
@@ -15,12 +16,9 @@ from motulator.drive import utils
 from motulator_gradnet import (
     Softmax,
     get_training_data,
-    print_current_map_errors_fem,
+    print_current_map_errors,
     train_gradnet,
 )
-
-# %%
-# Compute base values based on the nominal values.
 
 nom = utils.NominalValues(U=460, I=8.8, f=60, P=5.6e3, tau=29.7)
 base = utils.BaseValues.from_nominal(nom, n_p=2)
@@ -54,12 +52,12 @@ if not trained_path.exists():
         i_low=12,
         weight_low=10,
     )
-# %%
-# Load the dataset for visualization comparison.
 
-# Get the training and validation data (complement) from the helper function
+# %%
+# Load the validation data, i.e., the complement of the training data.
+
 _, val_data = get_training_data(
-    dataset_path, base=base, subsample=subsample, other_keys=["theta_m", "tau_m"]
+    dataset_path, subsample, other_keys=("theta_m", "tau_m")
 )
 
 # %%
@@ -69,7 +67,6 @@ model = gn.load_gradnet(trained_path)
 harm_map = gn.CurrentMapWithHarmonics(model, k=k)
 
 # %%
-# Print statistical error metrics on validation data.
+# Print the errors in the validation data.
 
-val_dict = dict(zip(["psi_s_dq", "i_s_dq", "theta_m", "tau_m"], val_data, strict=True))
-print_current_map_errors_fem(map_fcn=harm_map, raw_data=val_dict, base=base)
+print_current_map_errors(harm_map, val_data, base)

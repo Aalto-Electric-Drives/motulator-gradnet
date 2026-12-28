@@ -4,9 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "motulator-gradnet"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
-    "motulator>=0.31.0,<0.32",
+    "motulator>=0.32.0,<0.33",
     "numpy",
     "matplotlib",
     "torch",
@@ -69,9 +69,6 @@ target-version = "py312"
 select = ["E", "F", "B", "I", "PL", "UP"]
 ignore = ["PLR2004"]  # Ignore magic value warnings
 pylint = {max-args = 14}
-
-[tool.ruff.lint.isort]
-split-on-trailing-comma = false  # Consistent with skip-magic-trailing-comma
 
 [tool.ruff.format]
 quote-style = "double"
